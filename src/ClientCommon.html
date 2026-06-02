@@ -1,0 +1,70 @@
+<script>
+// =====================================================================
+// ClientCommon.html
+// クライアント共通ユーティリティ。
+// computeDerived は Compute.gs と同じロジック（リアルタイム表示用）。
+// 変更時は Compute.gs と必ず合わせること。
+// =====================================================================
+var ERP = (function () {
+
+  var FOOD_ACCOUNTS = {
+    '①': '会議費 ／ 【TSC】部門費用雑費－会議・出張等にともなう食事・喫茶代',
+    '②': '少額社外交際費 ／ 【TSC】部門費用雑費－飲食代（税抜き＠10,000円以下、社外）',
+    '③': '交際費（その他の交際費） ／ 【TSC】部門費用雑費－飲食代（その他）'
+  };
+
+  function num(x) {
+    var n = parseFloat(String(x == null ? '' : x).replace(/[, ]/g, ''));
+    return isNaN(n) ? 0 : n;
+  }
+
+  function computeDerived(typeId, categoryId, v) {
+    v = v || {};
+    var d = {};
+    if (categoryId === 'food') {
+      var senpo = num(v['先方人数']), touho = num(v['当方人数']);
+      var goukei = senpo + touho;
+      var total = num(v['総額（税込み）']);
+      d['合計人数'] = goukei;
+      d['単価（税抜き）'] = goukei > 0 ? Math.round(Math.ceil(total / 1.1) / goukei) : '';
+      var shagai = senpo > 0 ? 'はい' : 'いいえ';
+      d['参加者に社外者を含む'] = shagai;
+      var kaigi = v['会議や出張に伴う飲食/喫茶である'] || '';
+      var kubun = '';
+      if (kaigi === 'はい') kubun = '①';
+      else if (kaigi === 'いいえ') {
+        if (shagai === 'いいえ') kubun = '③';
+        else kubun = (d['単価（税抜き）'] !== '' && d['単価（税抜き）'] <= 10000) ? '②' : '③';
+      }
+      d['勘定科目区分'] = kubun;
+      d['勘定科目（ＥＲＰひな型）'] = FOOD_ACCOUNTS[kubun] || '';
+    } else if (categoryId === 'taxi') {
+      var rs = v['使用理由'] || [];
+      if (!Array.isArray(rs)) rs = [rs];
+      var has16 = rs.some(function (r) { return ['①','②','③','④','⑤','⑥'].indexOf(r) >= 0; });
+      var has78 = rs.some(function (r) { return ['⑦','⑧'].indexOf(r) >= 0; });
+      var t = '';
+      if (has78 && !has16) t = '【ＴＳＣ】部門費用雑費－香典・寸志等';
+      else if (has16 && !has78) t = '【ＴＳＣ】部門費用雑費－その他雑費';
+      else if (has16 && has78) t = '【ＴＳＣ】部門費用雑費－その他雑費 ／ 香典・寸志等（理由が混在しています）';
+      d['ＥＲＰひな型'] = t;
+    } else if (categoryId === 'gift') {
+      d['ＥＲＰひな型'] = '【TSC】部門費用雑費－贈答金品';
+    }
+    return d;
+  }
+
+  function escapeHtml(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  return {
+    FOOD_ACCOUNTS: FOOD_ACCOUNTS,
+    num: num,
+    computeDerived: computeDerived,
+    escapeHtml: escapeHtml
+  };
+})();
+</script>

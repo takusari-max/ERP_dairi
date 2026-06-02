@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <div class="topbar">
+    <h1>ERP代行申請｜申請</h1>
+    <div class="spacer"></div>
+    <a href="<?= webAppUrl ?>" target="_top">トップ</a>
+  </div>
+
+  <div class="container">
+    <div id="banner"></div>
+
+    <div id="loading" class="card center">
+      <span class="spinner" style="border-color:#1565c0;border-top-color:transparent"></span>
+      読み込み中…
+    </div>
+
+    <div id="main" style="display:none">
+      <div class="card">
+        <h2>申請者情報（電話帳から自動取得）</h2>
+        <div class="grid2" id="applicantFields"></div>
+      </div>
+
+      <div class="card">
+        <h2>申請内容</h2>
+        <label class="field">
+          <span class="lab">申請区分<span class="req">＊</span></span>
+          <select id="typeSel"><option value="">選択してください</option></select>
+        </label>
+        <label class="field" id="catWrap" style="display:none">
+          <span class="lab">申請種別<span class="req">＊</span></span>
+          <select id="catSel"><option value="">選択してください</option></select>
+        </label>
+        <div id="memoInfo" class="info-box" style="display:none"></div>
+        <div id="fields"></div>
+      </div>
+
+      <div class="card" id="previewCard" style="display:none">
+        <h2>申請プレビュー</h2>
+        <pre class="preview" id="preview"></pre>
+      </div>
+
+      <div class="card" id="submitCard" style="display:none">
+        <button class="btn btn-primary" id="submitBtn">この内容で申請する</button>
+        <span id="submitStatus" class="muted" style="margin-left:10px"></span>
+      </div>
+    </div>
+  </div>
+
+  <?!= include('ClientCommon'); ?>
+  <script>
+    var STATE = { user: null, schema: null, type: null, category: null, regs: [], yearInput: null };
+
+    function $(id){ return document.getElementById(id); }
+    function banner(html, cls){ $('banner').innerHTML = html ? '<div class="banner '+cls+'">'+html+'</div>' : ''; }
+
+    window.addEventListener('load', function(){
+      google.script.run.withSuccessHandler(onInit).withFailureHandler(onFatal).getInitData();
+    });
+
+    function onFatal(err){
+      $('loading').style.display='none';
+      banner('読み込みに失敗しました：' + ERP.escapeHtml(err && err.message ? err.message : err), 'banner-err');
+    }
+
+    function onInit(data){
+      STATE.user = data.user;
+      STATE.schema = data.schema;
+      $('loading').style.display='none';
+      $('main').style.display='';
+      renderApplicant();
+      populateTypes();
+      // 入力欄の変更で自動計算（リスナーは一度だけ登録）
+      $('fields').addEventListener('input', recompute);
+      $('fields').addEventListener('change', recompute);
+      if(!STATE.user.found){
+        banner('電話帳にあなたのメールアドレス（'+ERP.escapeHtml(STATE.user.email||'取得不可')
+          +'）が見つかりませんでした。電話帳のI列(MAIL)に登録されているかご確認ください。登録されるまで申請はできません。', 'banner-warn');
+      } else if(!STATE.user.approver){
+        banner('承認者が電話帳から特定できませんでした（同じグループのGM／同じ部の部長）。このまま申請は可能ですが、承認者欄は空欄になります。', 'banner-warn');
+      }
+    }
+
+    // ---- 申請者情報（共通自動項目） ----
+    function renderApplicant(){
+      var u = STATE.user;
+      var map = { fiscalYear: u.fiscalYear, department: u.department, name: u.name, approver: u.approver };
+      var cont = $('applicantFields');
+      cont.innerHTML='';
+      (STATE.schema.commonAutoFields||[]).forEach(function(cf){
+        var wrap = document.createElement('label'); wrap.className='field';
+        var lab = document.createElement('span'); lab.className='lab'; lab.textContent = cf.name;
+        wrap.appendChild(lab);
+        var inp = document.createElement('input');
+        inp.type = (cf.type==='number')?'number':'text';
+        inp.value = (map[cf.source]!=null?map[cf.source]:'');
+        if(cf.editable){ inp.id='common_year'; STATE.yearInput=inp; inp.addEventListener('input', recompute); }
+        else { inp.readOnly=true; }
+        wrap.appendChild(inp);
+        cont.appendChild(wrap);
+      });
+    }
+
+    function populateTypes(){
+      var sel = $('typeSel');
+      (STATE.schema.types||[]).forEach(function(t){
+        var o=document.createElement('option'); o.value=t.id; o.textContent=t.label; sel.appendChild(o);
+      });
+      sel.addEventListener('change', onTypeChange);
+    }
+
+    function currentType(){ return STATE.schema.types.filter(function(t){return t.id===STATE.type;})[0]; }
+    function currentCategory(){ var t=currentType(); return t? t.categories.filter(function(c){return c.id===STATE.category;})[0] : null; }
+
+    function onTypeChange(){
+      STATE.type = $('typeSel').value;
+      STATE.category = null;
+      var catSel=$('catSel'); catSel.innerHTML='<option value="">選択してください</option>';
+      var t=currentType();
+      $('memoInfo').style.display='none';
+      if(t){
+        t.categories.forEach(function(c){ var o=document.createElement('option'); o.value=c.id; o.textContent=c.label; catSel.appendChild(o); });
+        $('catWrap').style.display='';
+        catSel.onchange = onCategoryChange;
+      } else {
+        $('catWrap').style.display='none';
+      }
+      $('fields').innerHTML=''; STATE.regs=[];
+      $('previewCard').style.display='none'; $('submitCard').style.display='none';
+    }
+
+    function onCategoryChange(){
+      STATE.category = $('catSel').value;
+      var cat = currentCategory();
+      var t = currentType();
+      if(!cat){ $('fields').innerHTML=''; STATE.regs=[]; $('previewCard').style.display='none'; $('submitCard').style.display='none'; $('memoInfo').style.display='none'; return; }
+      if(t && t.memoLabel){ $('memoInfo').style.display=''; $('memoInfo').textContent = 'この申請は「'+t.label+'（'+t.memoLabel+'）」として処理されます。'; }
+      renderFields(cat);
+      $('previewCard').style.display=''; $('submitCard').style.display='';
+      var btn=$('submitBtn'); btn.disabled = !STATE.user.found; $('submitStatus').textContent = STATE.user.found ? '' : '※電話帳未登録のため申請できません';
+      recompute();
+    }
+
+    // ---- 動的フィールド生成 ----
+    function makeWrapper(f, control){
+      var wrap=document.createElement('label'); wrap.className='field';
+      var lab=document.createElement('span'); lab.className='lab'; lab.textContent=f.name;
+      var req=document.createElement('span'); req.className='req'; req.textContent='＊'; req.style.display = f.required?'':'none';
+      lab.appendChild(req); wrap.appendChild(lab);
+      if(f.unit && (f.type==='number'||f.type==='computed')){
+        var u=document.createElement('div'); u.className='with-unit'; u.appendChild(control);
+        var us=document.createElement('span'); us.className='unit'; us.textContent=f.unit; u.appendChild(us);
+        wrap.appendChild(u);
+      } else { wrap.appendChild(control); }
+      if(f.help){ var h=document.createElement('span'); h.className='help'; h.textContent=f.help; wrap.appendChild(h); }
+      return { wrapper: wrap, reqSpan: req };
+    }
+
+    function buildField(f){
+      // 情報表示
+      if(f.type==='info'){
+        var box=document.createElement('div'); box.className='info-box'; box.textContent=f.help||f.name;
+        return { f:f, kind:'info', wrapper:box, get:function(){return undefined;}, setVisible:function(v){box.style.display=v?'':'none';} };
+      }
+      // 自動計算（表示のみ）
+      if(f.type==='computed'){
+        var disp=document.createElement('div'); disp.className='computed-val';
+        var w=makeWrapper(f, disp);
+        return { f:f, kind:'computed', wrapper:w.wrapper, disp:disp, reqSpan:w.reqSpan,
+          get:function(){return undefined;},
+          setComputed:function(val){ disp.textContent=(val==null||val==='')?'（自動表示）':String(val); },
+          setVisible:function(v){ w.wrapper.style.display=v?'':'none'; } };
+      }
+      // 入力系
+      var ctrl, kind=f.type;
+      if(f.type==='textarea'){ ctrl=document.createElement('textarea'); }
+      else if(f.type==='select'){
+        ctrl=document.createElement('select');
+        var blank=document.createElement('option'); blank.value=''; blank.textContent='選択してください'; ctrl.appendChild(blank);
+        (f.options||[]).forEach(function(op){ var o=document.createElement('option'); var v=(op.value!=null)?op.value:op; o.value=v; o.textContent=(op.label!=null)?op.label:op; ctrl.appendChild(o); });
+        if(f.default){ ctrl.value=f.default; }
+      }
+      else if(f.type==='checkboxGroup'){
+        ctrl=document.createElement('div'); ctrl.className='checkbox-group';
+        (f.options||[]).forEach(function(op){
+          var v=(op.value!=null)?op.value:op, lb=(op.label!=null)?op.label:op;
+          var l=document.createElement('label'); var cb=document.createElement('input'); cb.type='checkbox'; cb.value=v;
+          var sp=document.createElement('span'); sp.textContent=lb;
+          l.appendChild(cb); l.appendChild(sp); ctrl.appendChild(l);
+        });
+      }
+      else { ctrl=document.createElement('input'); ctrl.type=(f.type==='number')?'number':(f.type==='date')?'date':(f.type==='email')?'email':'text'; if(f.default!=null) ctrl.value=f.default; }
+      if(f.placeholder && ctrl.placeholder!==undefined) ctrl.placeholder=f.placeholder;
+
+      var w=makeWrapper(f, ctrl);
+      var reg = { f:f, kind:kind, wrapper:w.wrapper, ctrl:ctrl, reqSpan:w.reqSpan,
+        get:function(){
+          if(kind==='checkboxGroup'){ return Array.prototype.slice.call(ctrl.querySelectorAll('input:checked')).map(function(c){return c.value;}); }
+          return ctrl.value;
+        },
+        clear:function(){ if(kind==='checkboxGroup'){ ctrl.querySelectorAll('input:checked').forEach(function(c){c.checked=false;}); } else { ctrl.value=(f.default!=null?f.default:''); } },
+        setVisible:function(v){ w.wrapper.style.display=v?'':'none'; },
+        setRequired:function(req){ w.reqSpan.style.display=req?'':'none'; reg._req=req; }
+      };
+      reg._req = !!f.required;
+      return reg;
+    }
+
+    function renderFields(cat){
+      var cont=$('fields'); cont.innerHTML=''; STATE.regs=[];
+      var lastGroup=null;
+      cat.fields.forEach(function(f){
+        if(f.group && f.group!==lastGroup){ lastGroup=f.group; var h=document.createElement('h3'); h.textContent=f.group; cont.appendChild(h); }
+        var reg=buildField(f);
+        cont.appendChild(reg.wrapper);
+        STATE.regs.push(reg);
+      });
+    }
+
+    // ---- 値収集・自動計算・プレビュー ----
+    function collectValues(){
+      var v={};
+      if(STATE.yearInput) v['年度']=STATE.yearInput.value;
+      STATE.regs.forEach(function(r){
+        if(r.kind==='computed'||r.kind==='info') return;
+        v[r.f.name]=r.get();
+      });
+      return v;
+    }
+
+    function recompute(){
+      if(!STATE.category) return;
+      var values=collectValues();
+      var derived=ERP.computeDerived(STATE.type, STATE.category, values);
+      var kubun=derived['勘定科目区分']||'';
+
+      STATE.regs.forEach(function(r){
+        var f=r.f;
+        // 表示条件
+        if(f.showIf){ r.setVisible(values[f.showIf.field]===f.showIf.equals); }
+        // 食事明細：区分ごとの要否
+        if(f.categoryReq){
+          if(!kubun){ r.setVisible(true); r.setRequired(false); }
+          else {
+            var rule=f.categoryReq[kubun];
+            if(rule==='na'){ r.setVisible(false); if(r.clear) r.clear(); r.setRequired(false); }
+            else { r.setVisible(true); r.setRequired(rule==='req'); }
+          }
+        }
+        // 自動計算表示
+        if(r.kind==='computed'){ var val=derived[f.name]; if(f.unit && val!=='' && val!=null) val=val+' '+f.unit; r.setComputed(val); }
+      });
+
+      $('preview').textContent = buildPreview(values, derived);
+    }
+
+    function buildPreview(values, derived){
+      var t=currentType(), cat=currentCategory(), u=STATE.user;
+      var kubun=derived['勘定科目区分']||'';
+      var L=[];
+      L.push('【'+t.label+'｜'+cat.label+'】');
+      L.push('年度: '+(values['年度']||u.fiscalYear));
+      L.push('所属: '+(u.department||''));
+      L.push('申請者: '+(u.name||''));
+      L.push('承認者: '+(u.approver||'(該当者なし)'));
+      L.push('');
+      cat.fields.forEach(function(f){
+        if(f.type==='info') return;
+        var val=(f.type==='computed')?derived[f.name]:values[f.name];
+        if(Array.isArray(val)) val=val.join('、');
+        if(val==null||String(val).trim()==='') return;
+        if(f.categoryReq && kubun && f.categoryReq[kubun]==='na') return;
+        if(f.showIf && values[f.showIf.field]!==f.showIf.equals) return;
+        L.push(f.name+': '+val+(f.unit?(' '+f.unit):''));
+      });
+      return L.join('\n');
+    }
+
+    // ---- 検証・送信 ----
+    function validateClient(){
+      var errs=[];
+      if(!STATE.user.found) errs.push('電話帳に未登録のため申請できません。');
+      var values=collectValues();
+      var derived=ERP.computeDerived(STATE.type, STATE.category, values);
+      var kubun=derived['勘定科目区分']||'';
+      currentCategory().fields.forEach(function(f){
+        if(f.type==='computed'||f.type==='info') return;
+        if(f.showIf && values[f.showIf.field]!==f.showIf.equals) return;
+        var required=!!f.required;
+        if(f.categoryReq){ if(!kubun) return; var rule=f.categoryReq[kubun]; if(rule==='na') return; required=(rule==='req'); }
+        var val=values[f.name];
+        var empty=(val==null||val===''||(Array.isArray(val)&&val.length===0));
+        if(required && empty) errs.push('「'+f.name+'」は必須です。');
+      });
+      return errs;
+    }
+
+    function submit(){
+      var errs=validateClient();
+      if(errs.length){ banner('入力内容をご確認ください：<br>・'+errs.map(ERP.escapeHtml).join('<br>・'), 'banner-err'); window.scrollTo(0,0); return; }
+      var btn=$('submitBtn'); btn.disabled=true; $('submitStatus').innerHTML='<span class="spinner" style="border-color:#1565c0;border-top-color:transparent"></span> 送信中…';
+      var payload={ type:STATE.type, category:STATE.category, values:collectValues() };
+      google.script.run.withSuccessHandler(onSubmitOk).withFailureHandler(onSubmitErr).submitApplication(payload);
+    }
+
+    function onSubmitOk(res){
+      $('submitStatus').textContent='';
+      banner('申請を受け付けました（申請ID: '+ERP.escapeHtml(res.id)+'）。受付メールをお送りしました。', 'banner-ok');
+      window.scrollTo(0,0);
+      // フォームをリセット（同じ区分で続けて申請しやすいよう種別は保持）
+      var cat=currentCategory(); renderFields(cat); recompute();
+      var btn=$('submitBtn'); btn.disabled=!STATE.user.found;
+    }
+
+    function onSubmitErr(err){
+      var btn=$('submitBtn'); btn.disabled=!STATE.user.found; $('submitStatus').textContent='';
+      banner('送信に失敗しました：<br>'+ERP.escapeHtml(err && err.message ? err.message : err).replace(/\n/g,'<br>'), 'banner-err');
+      window.scrollTo(0,0);
+    }
+
+    document.addEventListener('click', function(e){ if(e.target && e.target.id==='submitBtn') submit(); });
+  </script>
+</body>
+</html>

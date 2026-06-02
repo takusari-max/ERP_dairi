@@ -1,0 +1,4 @@
+{
+  "scriptId": "<ここにGASのスクリプトIDを設定>",
+  "rootDir": "src"
+}

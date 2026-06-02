@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <div class="topbar">
+    <h1>ERP代行申請｜管理</h1>
+    <div class="spacer"></div>
+    <a href="<?= webAppUrl ?>?page=apply" target="_top">申請する</a>
+    &nbsp;|&nbsp;
+    <a href="<?= webAppUrl ?>" target="_top">トップ</a>
+  </div>
+
+  <div class="container" style="max-width:1100px">
+    <div id="banner"></div>
+
+    <div id="loading" class="card center">
+      <span class="spinner" style="border-color:#1565c0;border-top-color:transparent"></span>
+      読み込み中…
+    </div>
+
+    <div id="main" style="display:none">
+      <div class="card">
+        <h2>申請一覧</h2>
+        <div class="filters">
+          <select id="fStatus">
+            <option value="">すべてのステータス</option>
+            <option value="申請受付">申請受付（未処理）</option>
+            <option value="ERP処理済">ERP処理済</option>
+          </select>
+          <select id="fType">
+            <option value="">すべての区分</option>
+            <option value="請求書払い">請求書払い</option>
+            <option value="立替払">立替払</option>
+          </select>
+          <input type="text" id="fSearch" placeholder="申請者・所属・内容で検索">
+          <button class="btn btn-ghost btn-sm" id="refreshBtn">再読み込み</button>
+          <span id="count" class="muted"></span>
+        </div>
+        <div style="overflow:auto; max-height:70vh">
+          <table class="apps">
+            <thead>
+              <tr>
+                <th>申請日時</th><th>区分／種別</th><th>申請者</th><th>所属</th>
+                <th>承認者</th><th>ステータス</th><th>ERP処理</th><th></th>
+              </tr>
+            </thead>
+            <tbody id="tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 詳細モーダル -->
+  <div class="modal-backdrop" id="modal">
+    <div class="modal">
+      <h2 id="mTitle">申請詳細</h2>
+      <div class="kv" id="mMeta"></div>
+      <h3 style="border:none;padding:0">申請内容</h3>
+      <pre class="preview" id="mContent"></pre>
+      <div id="mActions"></div>
+      <div class="center mt16">
+        <button class="btn btn-ghost" id="closeBtn">閉じる</button>
+      </div>
+    </div>
+  </div>
+
+  <?!= include('ClientCommon'); ?>
+  <script>
+    var STATE = { apps: [], current: null };
+    function $(id){ return document.getElementById(id); }
+    function banner(html, cls){ $('banner').innerHTML = html ? '<div class="banner '+cls+'">'+html+'</div>' : ''; }
+    function esc(s){ return ERP.escapeHtml(s); }
+
+    window.addEventListener('load', function(){
+      google.script.run.withSuccessHandler(onInit).withFailureHandler(onFatal).getAdminInitData();
+      $('fStatus').addEventListener('change', render);
+      $('fType').addEventListener('change', render);
+      $('fSearch').addEventListener('input', render);
+      $('refreshBtn').addEventListener('click', reload);
+      $('closeBtn').addEventListener('click', closeModal);
+      $('modal').addEventListener('click', function(e){ if(e.target===$('modal')) closeModal(); });
+    });
+
+    function onFatal(err){
+      $('loading').style.display='none';
+      banner('読み込みに失敗しました：'+esc(err && err.message ? err.message : err), 'banner-err');
+    }
+
+    function onInit(data){
+      $('loading').style.display='none';
+      if(!data.authorized){
+        banner('管理画面へのアクセス権限がありません（'+esc(data.email||'')+'）。<br>'
+          +'スクリプトプロパティ <b>ADMIN_EMAILS</b> または <b>ERP_PROCESSOR_EMAILS</b> にあなたのメールアドレスを追加してください。', 'banner-err');
+        return;
+      }
+      $('main').style.display='';
+      if(data.setupOpen){
+        banner('管理者が未設定です。現在は誰でも閲覧できます。スクリプトプロパティ <b>ADMIN_EMAILS</b>／<b>ERP_PROCESSOR_EMAILS</b> を設定してアクセスを制限してください。', 'banner-warn');
+      }
+      STATE.apps = data.applications || [];
+      render();
+    }
+
+    function reload(){
+      $('refreshBtn').disabled=true;
+      google.script.run.withSuccessHandler(function(apps){ STATE.apps=apps||[]; $('refreshBtn').disabled=false; render(); })
+        .withFailureHandler(function(err){ $('refreshBtn').disabled=false; banner('再読み込みに失敗：'+esc(err.message||err),'banner-err'); })
+        .refreshApplications();
+    }
+
+    function filtered(){
+      var st=$('fStatus').value, ty=$('fType').value, q=$('fSearch').value.trim();
+      return STATE.apps.filter(function(a){
+        if(st && a.status!==st) return false;
+        if(ty && a.type!==ty) return false;
+        if(q){
+          var hay=(a.name+' '+a.dept+' '+a.content+' '+a.approver+' '+a.category+' '+a.id).toLowerCase();
+          if(hay.indexOf(q.toLowerCase())<0) return false;
+        }
+        return true;
+      });
+    }
+
+    function statusTag(s){
+      var cls = (s==='ERP処理済')?'tag-done':'tag-received';
+      return '<span class="tag '+cls+'">'+esc(s)+'</span>';
+    }
+
+    function render(){
+      var list=filtered();
+      $('count').textContent = list.length+' 件 / 全 '+STATE.apps.length+' 件';
+      var rows=list.map(function(a){
+        var erp = a.status==='ERP処理済' ? (esc(a.erpUser||'')+'<br>'+esc(a.erpTs||'')) : '<span class="muted">未処理</span>';
+        return '<tr>'
+          +'<td>'+esc(a.ts)+'<br><span class="muted">'+esc(a.id)+'</span></td>'
+          +'<td>'+esc(a.type)+'<br><span class="muted">'+esc(a.category)+'</span></td>'
+          +'<td>'+esc(a.name)+'</td>'
+          +'<td>'+esc(a.dept)+'</td>'
+          +'<td>'+esc(a.approver)+'</td>'
+          +'<td>'+statusTag(a.status)+'</td>'
+          +'<td>'+erp+'</td>'
+          +'<td><button class="btn btn-ghost btn-sm" data-id="'+esc(a.id)+'">詳細</button></td>'
+          +'</tr>';
+      }).join('');
+      $('tbody').innerHTML = rows || '<tr><td colspan="8" class="center muted" style="padding:24px">該当する申請はありません</td></tr>';
+      Array.prototype.forEach.call($('tbody').querySelectorAll('button[data-id]'), function(b){
+        b.addEventListener('click', function(){ openDetail(b.getAttribute('data-id')); });
+      });
+    }
+
+    function openDetail(id){
+      var a=STATE.apps.filter(function(x){return String(x.id)===String(id);})[0];
+      if(!a) return;
+      STATE.current=a;
+      $('mTitle').textContent='申請詳細';
+      $('mMeta').innerHTML =
+        kv('申請ID', a.id) + kv('申請日時', a.ts) + kv('区分／種別', a.type+' ／ '+a.category)
+        + kv('申請者', a.name) + kv('申請者メール', a.email) + kv('所属', a.dept)
+        + kv('承認者', a.approver) + kv('ステータス', a.status)
+        + (a.status==='ERP処理済' ? kv('ERP処理者', a.erpUser)+kv('処理日時', a.erpTs)+kv('処理メモ', a.memo) : '');
+      $('mContent').textContent = a.content;
+
+      if(a.status==='ERP処理済'){
+        $('mActions').innerHTML = '<div class="banner banner-ok mt16">この申請はERP処理済です。</div>';
+      } else {
+        $('mActions').innerHTML =
+          '<h3>ERP処理</h3>'
+          + '<label class="field"><span class="lab">処理メモ（任意）</span><textarea id="memoInput" placeholder="ERPの伝票番号・補足など"></textarea></label>'
+          + '<button class="btn btn-accent" id="completeBtn">ERP処理済にして申請者へ通知</button>'
+          + '<span id="completeStatus" class="muted" style="margin-left:10px"></span>';
+        $('completeBtn').addEventListener('click', doComplete);
+      }
+      $('modal').classList.add('open');
+    }
+
+    function kv(k,v){ return '<div class="k">'+esc(k)+'</div><div class="v">'+esc(v||'')+'</div>'; }
+    function closeModal(){ $('modal').classList.remove('open'); STATE.current=null; }
+
+    function doComplete(){
+      var a=STATE.current; if(!a) return;
+      var memo=($('memoInput')||{}).value||'';
+      var btn=$('completeBtn'); btn.disabled=true;
+      $('completeStatus').innerHTML='<span class="spinner" style="border-color:#00897b;border-top-color:transparent"></span> 処理中…';
+      google.script.run.withSuccessHandler(function(res){
+        // ローカル更新
+        a.status='ERP処理済'; a.memo=memo;
+        closeModal();
+        banner('ERP処理済に更新し、申請者へ完了メールを送信しました（申請ID: '+esc(a.id)+'）。', 'banner-ok');
+        reload();
+      }).withFailureHandler(function(err){
+        btn.disabled=false; $('completeStatus').textContent='';
+        banner('処理に失敗しました：'+esc(err.message||err), 'banner-err');
+      }).markComplete(a.id, memo);
+    }
+  </script>
+</body>
+</html>

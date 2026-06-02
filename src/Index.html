@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <div class="topbar">
+    <h1>ERP代行申請システム</h1>
+  </div>
+
+  <div class="home-wrap">
+    <div class="home-title">
+      <h1>ERP代行申請</h1>
+      <p>ご利用になるメニューを選択してください</p>
+    </div>
+
+    <div class="home-cards">
+      <a class="home-card" href="<?= webAppUrl ?>?page=apply" target="_top">
+        <div class="ico">📝</div>
+        <div class="t">申請する</div>
+        <div class="d">請求書払い・立替払の代行申請を入力します</div>
+      </a>
+      <a class="home-card" href="<?= webAppUrl ?>?page=admin" target="_top">
+        <div class="ico">🗂️</div>
+        <div class="t">管理する</div>
+        <div class="d">申請内容の確認とERP処理の記録を行います</div>
+      </a>
+    </div>
+
+    <p class="muted center mt16">
+      申請者情報（氏名・所属・承認者）は電話帳から自動で取得されます。
+    </p>
+  </div>
+</body>
+</html>

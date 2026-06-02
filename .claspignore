@@ -1,0 +1,5 @@
+# src 配下の GAS ソースのみを push する（rootDir=src）
+**/**
+!appsscript.json
+!*.gs
+!*.html
